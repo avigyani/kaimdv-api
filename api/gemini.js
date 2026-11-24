@@ -9,8 +9,11 @@
 // v3 changes: voice tries the newer TTS models first (3.1 / 3.8 series,
 // Kannada supported, language auto-detected) — the 2.5 TTS previews shut
 // down on 2026-11-17, so they are only a last resort now.
+// v5 changes: CORS allows both avigyani.github.io and avigyani.com
+// during the custom-domain move (old origin kept until the move completes).
 const KEY = process.env.GEMINI_KEY;
 const ORIGIN = 'https://avigyani.github.io';
+const ORIGINS = ['https://avigyani.github.io', 'https://avigyani.com'];
 
 async function callGemini(model, body) {
   const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
@@ -51,7 +54,8 @@ function wavWrap(pcm, rate) {
 }
 
 module.exports = async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', ORIGIN);
+  const reqOrigin = req.headers.origin;
+  res.setHeader('Access-Control-Allow-Origin', ORIGINS.includes(reqOrigin) ? reqOrigin : ORIGIN);
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(204).end();
