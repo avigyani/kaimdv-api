@@ -85,6 +85,26 @@ module.exports = async (req, res) => {
       return res.status(502).json({ error: lastErr || 'edit failed' });
     }
 
+    if (b.kind === 'ocr') {
+      // Handwriting / scanned-page OCR: page image in, exact text out.
+      if (!b.image) return res.status(400).json({ error: 'no image' });
+      const models = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+      const payload = { contents: [{ parts: [
+        { text: b.prompt || 'Transcribe all text in this image exactly as written, in its original language and script (Kannada handwriting included). Keep line breaks, question numbers, blanks (____), marks and punctuation. Do not translate, explain, correct or add anything. Return ONLY the transcribed text.' },
+        { inlineData: { mimeType: b.mime || 'image/jpeg', data: b.image } }
+      ] }] };
+      let lastErr = '';
+      for (const m of models) {
+        let out;
+        try { out = await callGemini(m, payload); } catch (e) { lastErr = String((e && e.message) || e); continue; }
+        const parts = partsOf(out.json);
+        const txt = parts.filter(p => p.text).map(p => p.text).join('');
+        if (txt && txt.trim()) return res.status(200).json({ text: txt.trim(), model: m });
+        lastErr = (out.json && out.json.error && out.json.error.message) || ('HTTP ' + out.status);
+      }
+      return res.status(502).json({ error: lastErr || 'ocr failed' });
+    }
+
     if (b.kind === 'voice') {
       const text = (b.text || '').slice(0, 400);
       if (!text) return res.status(400).json({ error: 'no text' });
