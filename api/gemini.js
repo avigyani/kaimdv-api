@@ -88,11 +88,13 @@ module.exports = async (req, res) => {
     if (b.kind === 'ocr') {
       // Handwriting / scanned-page OCR: page image in, exact text out.
       if (!b.image) return res.status(400).json({ error: 'no image' });
-      const models = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+      // Flash-Lite first: far larger free daily quota than Flash, and in
+      // Kannada OCR tests it read printed/scanned pages as accurately.
+      const models = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'];
       const payload = { contents: [{ parts: [
         { text: b.prompt || 'Transcribe all text in this image exactly as written, in its original language and script (Kannada handwriting included). Keep line breaks, question numbers, blanks (____), marks and punctuation. Do not translate, explain, correct or add anything. Return ONLY the transcribed text.' },
         { inlineData: { mimeType: b.mime || 'image/jpeg', data: b.image } }
-      ] }] };
+      ] }], generationConfig: { temperature: 0 } };
       let lastErr = '';
       for (const m of models) {
         let out;
