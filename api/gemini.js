@@ -66,7 +66,8 @@ module.exports = async (req, res) => {
   b = b || {};
   try {
     if (b.kind === 'edit') {
-      const models = ['gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
+      const EDIT_MODELS = ['gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
+      const models = EDIT_MODELS.includes(b.model) ? [b.model] : EDIT_MODELS;
       const payload = { contents: [{ parts: [
         { text: b.prompt || 'Edit this photo' },
         { inlineData: { mimeType: b.mime || 'image/jpeg', data: b.image } }
@@ -78,7 +79,7 @@ module.exports = async (req, res) => {
         const img = parts.find(p => p.inlineData);
         const txt = parts.filter(p => p.text).map(p => p.text).join('\n');
         if (img) {
-          return res.status(200).json({ image: 'data:' + (img.inlineData.mimeType || 'image/png') + ';base64,' + img.inlineData.data, text: txt });
+          return res.status(200).json({ image: 'data:' + (img.inlineData.mimeType || 'image/png') + ';base64,' + img.inlineData.data, text: txt, model: m });
         }
         lastErr = (out.json && out.json.error && out.json.error.message) || ('HTTP ' + out.status);
       }
