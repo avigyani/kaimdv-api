@@ -35,7 +35,12 @@ module.exports = async (req, res) => {
     });
     if (!r.ok) {
       const t = await r.text().catch(() => '');
-      return res.status(502).json({ error: 'Inferway HTTP ' + r.status, detail: t.slice(0, 500) });
+      let msg = '';
+      try { msg = (JSON.parse(t).error || {}).message || ''; } catch (e) {}
+      const friendly = r.status === 402
+        ? 'Inferway account ನಲ್ಲಿ balance ಇಲ್ಲ — inferway.ai/console/billing ನಲ್ಲಿ credit ಹಾಕಬೇಕು'
+        : ('Inferway HTTP ' + r.status + (msg ? ': ' + msg : ''));
+      return res.status(502).json({ error: friendly, detail: t.slice(0, 500) });
     }
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
