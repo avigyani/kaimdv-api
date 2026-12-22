@@ -93,8 +93,12 @@ module.exports = async (req, res) => {
       if (!prep.ok || !prep.data || !prep.data.upload_url) {
         return res.status(502).json({ error: 'upload ticket failed HTTP ' + prep.status, detail: prep.data });
       }
-      const upUrl = prep.data.upload_url.startsWith('http')
-        ? prep.data.upload_url : BASE + (prep.data.upload_url.startsWith('/') ? '' : '/') + prep.data.upload_url.replace(/^\/?v1\//, '');
+      // upload_url is a relative path like /v1/interactions/uploads/<id>:
+      // join it to the API origin, not to BASE (…/v1 + interactions = 404).
+      const rawUp = String(prep.data.upload_url);
+      const upUrl = rawUp.startsWith('http') ? rawUp
+        : rawUp.startsWith('/') ? new URL(rawUp, 'https://api.inferway.ai').toString()
+        : BASE + '/' + rawUp.replace(/^v1\//, '');
       const up = await fetch(upUrl, {
         method: 'PUT',
         headers: { 'Content-Type': 'image/jpeg', 'Authorization': 'Bearer ' + KEY },
