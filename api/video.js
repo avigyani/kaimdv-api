@@ -109,12 +109,13 @@ module.exports = async (req, res) => {
       if (!up.ok || !upd || !upd.upload_id) {
         return res.status(502).json({ error: 'image upload failed HTTP ' + up.status, detail: upd });
       }
-      body.first_frame = upd.upload_id;
+      body.first_frame = { upload_id: upd.upload_id };
     }
     const idem = 'kaimdv-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
     const r = await inferway(body, { 'Idempotency-Key': idem });
     if (!r.ok || !r.data || !r.data.id) {
-      return res.status(502).json({ error: 'Inferway HTTP ' + r.status, detail: r.data });
+      const m402 = r.status === 402 ? 'Inferway account ನಲ್ಲಿ balance ಇಲ್ಲ — inferway.ai/console/billing ನಲ್ಲಿ credit ಹಾಕಬೇಕು' : ('Inferway HTTP ' + r.status);
+      return res.status(502).json({ error: m402, detail: r.data });
     }
     counts[k] = (counts[k] || 0) + 1;
     return res.status(200).json({ id: r.data.id, model, left: DAILY_LIMIT - counts[k] });
