@@ -13,7 +13,14 @@
 // during the custom-domain move (old origin kept until the move completes).
 const KEY = process.env.GEMINI_KEY;
 const ORIGIN = 'https://avigyani.github.io';
-const ORIGINS = ['https://avigyani.github.io', 'https://avigyani.com'];
+const ORIGINS = ['https://avigyani.github.io', 'https://avigyani.com', 'https://www.avigyani.com'];
+const { originOk, checkLimit } = require('./_ratelimit');
+// Per-kind caps (per IP): [perMinute, perDay]. Generous for real users
+// (humanizer = 3 passes/chunk, PDF OCR = many strips), hard on scripts.
+const CAPS = { edit: [5, 30, 500], ocr: [20, 200, 3000], voice: [20, 200, 3000], chat: [30, 300, 5000], text: [30, 300, 5000] }; // [min, day/IP, day/global]
+const MAX_PROMPT = 12000;
+const MAX_IMAGE_B64 = 8 * 1024 * 1024; // ~6 MB image
+const MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 
 async function callGemini(model, body) {
   const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
@@ -60,18 +67,25 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+  if (!originOk(req, ORIGINS)) return res.status(403).json({ error: 'origin not allowed' });
   if (!KEY) return res.status(500).json({ error: 'GEMINI_KEY missing' });
   let b = req.body;
   if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { b = {}; } }
   b = b || {};
+  const kind = CAPS[b.kind] ? b.kind : 'text';
+  if (typeof b.prompt === 'string' && b.prompt.length > MAX_PROMPT) return res.status(413).json({ error: 'prompt too long' });
+  if (b.image && (typeof b.image !== 'string' || b.image.length > MAX_IMAGE_B64)) return res.status(413).json({ error: 'image too large' });
+  if (b.mime && !MIMES.includes(b.mime)) return res.status(400).json({ error: 'bad mime' });
+  if (!(await checkLimit(req, res, 'gemini-' + kind, CAPS[kind][0], CAPS[kind][1], CAPS[kind][2]))) return;
   try {
     if (b.kind === 'edit') {
+      if (!b.image) return res.status(400).json({ error: 'no image' });
       const EDIT_MODELS = ['gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
       const models = EDIT_MODELS.includes(b.model) ? [b.model] : EDIT_MODELS;
       const payload = { contents: [{ parts: [
         { text: b.prompt || 'Edit this photo' },
         { inlineData: { mimeType: b.mime || 'image/jpeg', data: b.image } }
-      ] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } };
+      ] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], maxOutputTokens: 4096 } };
       let lastErr = '';
       for (const m of models) {
         const out = await callGemini(m, payload);
@@ -95,7 +109,7 @@ module.exports = async (req, res) => {
       const payload = { contents: [{ parts: [
         { text: b.prompt || 'Transcribe all text in this image exactly as written, in its original language and script (Kannada handwriting included). Keep line breaks, question numbers, blanks (____), marks and punctuation. Do not translate, explain, correct or add anything. Return ONLY the transcribed text.' },
         { inlineData: { mimeType: b.mime || 'image/jpeg', data: b.image } }
-      ] }], generationConfig: { temperature: 0 } };
+      ] }], generationConfig: { temperature: 0, maxOutputTokens: 8192 } };
       let lastErr = '';
       for (const m of models) {
         let out;
@@ -150,7 +164,7 @@ module.exports = async (req, res) => {
     if (b.kind === 'chat') {
       // Short app answers (tutor chat, translation): fastest model first.
       const models = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'];
-      const payload = { contents: [{ parts: [{ text: b.prompt || '' }] }] };
+      const payload = { contents: [{ parts: [{ text: b.prompt || '' }] }], generationConfig: { maxOutputTokens: 2048 } };
       let lastErr = '';
       for (const m of models) {
         let out;
@@ -165,7 +179,7 @@ module.exports = async (req, res) => {
 
     // kind 'text' (default)
     const models = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
-    const payload = { contents: [{ parts: [{ text: b.prompt || '' }] }] };
+    const payload = { contents: [{ parts: [{ text: b.prompt || '' }] }], generationConfig: { maxOutputTokens: 2048 } };
     let lastErr = '';
     for (const m of models) {
       const out = await callGemini(m, payload);

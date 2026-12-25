@@ -2,7 +2,8 @@
 // OpenAI-compatible streaming chat. Only allowlisted regular models.
 const KEY = process.env.INFERWAY_API_KEY;
 const ORIGIN = 'https://avigyani.github.io';
-const ORIGINS = ['https://avigyani.github.io', 'https://avigyani.com'];
+const ORIGINS = ['https://avigyani.github.io', 'https://avigyani.com', 'https://www.avigyani.com'];
+const { originOk, checkLimit } = require('./_ratelimit');
 const MODELS = [
   'anthropic/claude-fable-5.2','anthropic/claude-haiku-5.5','anthropic/claude-opus-5.5',
   'anthropic/claude-opus-5.6','anthropic/claude-sonnet-5.5','anthropic/claude-sonnet-5.6',
@@ -19,18 +20,21 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+  if (!originOk(req, ORIGINS)) return res.status(403).json({ error: 'origin not allowed' });
+  // Paid balance: tightest caps. 10/min, 60/day per IP, 500/day global.
+  if (!(await checkLimit(req, res, 'inferway', 10, 60, 500))) return;
   if (!KEY) return res.status(500).json({ error: 'INFERWAY_API_KEY missing in Vercel env' });
   let b = req.body;
   if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { b = {}; } }
   b = b || {};
   const model = MODELS.includes(b.model) ? b.model : MODELS[0];
-  const prompt = (b.prompt || '').slice(0, 20000);
+  const prompt = String(b.prompt || '').slice(0, 12000);
   if (!prompt) return res.status(400).json({ error: 'no prompt' });
   try {
     const r = await fetch('https://api.inferway.ai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + KEY },
-      body: JSON.stringify({ model, stream: true, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model, stream: true, max_tokens: 2048, messages: [{ role: 'user', content: prompt }] }),
       signal: AbortSignal.timeout(55000)
     });
     if (!r.ok) {

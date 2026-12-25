@@ -2,7 +2,8 @@
 // All regular video models from catalog. Limit: 3 videos/day per IP, 5 seconds fixed.
 const KEY = process.env.INFERWAY_API_KEY;
 const ORIGIN = 'https://avigyani.github.io';
-const ORIGINS = ['https://avigyani.github.io', 'https://avigyani.com'];
+const ORIGINS = ['https://avigyani.github.io', 'https://avigyani.com', 'https://www.avigyani.com'];
+const { originOk, checkLimit } = require('./_ratelimit');
 const BASE = 'https://api.inferway.ai/v1';
 // i2v = supports first_frame image input
 const MODELS = {
@@ -48,12 +49,14 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+  if (!originOk(req, ORIGINS)) return res.status(403).json({ error: 'origin not allowed' });
   if (!KEY) return res.status(500).json({ error: 'INFERWAY_API_KEY missing in Vercel env' });
   let b = req.body;
   if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { b = {}; } }
   b = b || {};
   try {
     if (b.action === 'get') {
+      if (!(await checkLimit(req, res, 'video-get', 60, 2000, 0))) return;
       const id = String(b.id || '');
       if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) return res.status(400).json({ error: 'bad id' });
       const r = await inferway({ op: 'get', interaction_id: id });
@@ -67,11 +70,12 @@ module.exports = async (req, res) => {
         failure: d.failure || null
       });
     }
-    // create
     const model = MODELS[b.model] ? b.model : null;
     if (!model) return res.status(400).json({ error: 'unknown model' });
     const prompt = String(b.prompt || '').slice(0, 2000).trim();
     if (!prompt) return res.status(400).json({ error: 'no prompt' });
+    // 2/min per IP + 30/day global budget cap (per-IP 3/day below)
+    if (!(await checkLimit(req, res, 'video', 2, 0, 30))) return;
     const ip = String(req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
     const k = todayKey(ip);
     if ((counts[k] || 0) >= DAILY_LIMIT) {
